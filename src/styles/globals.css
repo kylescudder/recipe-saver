@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -42,6 +43,21 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+  /* Better Auth UI (shadcn radix-nova) cards and the OTP caret. */
+  --radius-xl: calc(var(--radius) + 4px);
+  --animate-caret-blink: caret-blink 1.25s ease-out infinite;
+
+  @keyframes caret-blink {
+    0%,
+    70%,
+    100% {
+      opacity: 1;
+    }
+    20%,
+    50% {
+      opacity: 0;
+    }
+  }
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
@@ -206,11 +222,6 @@
 .appearance-button {
   position: relative;
   border-radius: 50%;
-}
-.logout-button {
-  border-left: 1px solid hsl(var(--border));
-  border-radius: 0;
-  padding-left: 20px;
 }
 .site-main {
   max-width: 1260px;
@@ -704,29 +715,31 @@
   max-width: 440px;
   margin-inline: auto;
 }
-.auth-widget {
-  width: 100%;
-}
-.auth-card-box {
-  width: 100%;
+/* Better Auth UI cards sit on the recipe book's page. */
+.recipe-auth-card,
+.recipe-auth-settings [data-slot='card'] {
+  background: hsl(var(--card) / 0.6);
   box-shadow: none;
-  background: transparent;
-  border-radius: 0;
-  overflow: visible;
 }
-.auth-card {
-  box-shadow: none;
-  background: transparent;
-  padding: 0;
-  border: 0;
+.recipe-auth-card [data-slot='card-title'],
+.recipe-auth-settings h2 {
+  font-family: 'Lora Variable', Georgia, serif;
+  font-weight: 500;
 }
-.auth-widget-header {
-  display: none;
+.recipe-auth-card input,
+.recipe-auth-settings input {
+  font-size: 16px;
 }
-.auth-widget-footer {
-  background: transparent;
-  padding-inline: 0;
-  margin-top: 12px;
+.profile-page {
+  padding-top: 25px;
+  max-width: 560px;
+}
+.account-placeholder {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: hsl(var(--muted));
 }
 .skip-link {
   position: fixed;
@@ -751,17 +764,6 @@
   justify-content: center;
   gap: 18px;
   font-family: 'Lora Variable', Georgia, serif;
-}
-.auth-input {
-  border: 1px solid hsl(var(--input));
-  box-shadow: none;
-  min-height: 42px;
-  background: hsl(var(--card) / 0.5);
-}
-.auth-submit {
-  min-height: 42px;
-  background-image: none;
-  box-shadow: none;
 }
 
 @media (min-width: 1440px) {
@@ -829,11 +831,6 @@
   }
   .header-actions {
     gap: 2px;
-  }
-  .logout-button {
-    padding-inline: 10px 0;
-    margin-left: 3px;
-    font-size: 11px;
   }
   .site-main {
     padding-inline: 12px;

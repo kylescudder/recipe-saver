@@ -37,9 +37,8 @@ Compose limits it to 256 MiB, one CPU, 128 processes and bounded logs, drops all
 capabilities and uses a read-only root filesystem. The API uses four pooled
 Postgres connections.
 
-All recipe RPCs require a verified Clerk session. The app uses the
-production instance of the Recipe Saver Clerk application, served from
-`clerk.recipes.kylescudder.co.uk`. Do not substitute another app's Clerk instance.
+All recipe RPCs require a verified Better Auth session from an allowlisted
+household email (see [Authentication](#authentication)).
 
 The receiver joins only `platform-web`, has no Docker socket, host shell
 credentials or database access, and can write only its queue. It reads only the
@@ -81,10 +80,10 @@ rollback uses retained host image digests and Postgres backups only.
 
 GitHub's `production` environment permits `main` only. Its secrets are
 `DEPLOY_WEBHOOK_SECRET`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`; no
-database or Clerk secret goes to GitHub. Repository variables are
+database or auth secret goes to GitHub. Repository variables are
 `DEPLOY_ENABLED=true` and `RECIPE_SAVER_BASE_URL=https://recipes.kylescudder.co.uk`.
-The Clerk publishable key is read at runtime from the host's `.env`, so the image
-has no build-time configuration.
+All app settings are read at runtime from the host's `.env`, so the image has no
+build-time configuration.
 
 The host's `.env`, `.env.deploy-hook`, `secrets/deploy-webhook-secret` and
 `secrets/cloudflare-access.json` are protected files ignored by Git and Docker.
@@ -129,6 +128,89 @@ python3 scripts/hostname.py add recipe-saver recipes.kylescudder.co.uk --upstrea
 App secrets, hooks, Compose and state follow the shared encrypted NAS backup
 contract.
 
+## Authentication
+
+The app uses [Better Auth](https://better-auth.com), invite-only. Its tables
+(`auth_user`, `auth_session`, `auth_account`, `auth_verification`,
+`auth_passkey`, `auth_rate_limit`, `auth_email_limit`, from migration
+`0001_better_auth`) sit beside `recipes`, which they do not touch. Recipes are a
+shared household collection with no per-user ownership: access is decided by the
+allowlist alone. tRPC and Better Auth share the runtime's four-connection pool
+and restricted role.
+
+The host's protected `.env` holds these settings alongside `DATABASE_URL` and
+`APP_ORIGIN`:
+
+```dotenv
+BETTER_AUTH_URL=https://recipes.kylescudder.co.uk
+BETTER_AUTH_SECRET=<stable, cryptographically random app-specific secret>
+BREVO_API_KEY=<Recipe Saver transactional API key>
+AUTH_EMAIL_FROM=<verified Brevo sender, e.g. recipes@kylescudder.co.uk>
+AUTH_EMAIL_DAILY_LIMIT=40
+AUTH_ALLOWED_EMAILS=<comma-separated household emails>
+```
+
+All of them except `AUTH_EMAIL_DAILY_LIMIT` are required; the app refuses to
+start without them, and errors name fields without printing values. Other
+variables in `.env` are ignored. `BETTER_AUTH_URL` must equal `APP_ORIGIN` and
+use HTTPS in production. Generate a secret of at least 32 characters and keep it
+stable across releases: changing it signs everyone out. Keep it and the sending
+API key out of Git, image layers and CI. Settings changes take effect when the
+`recipe-saver` service is recreated.
+
+`AUTH_ALLOWED_EMAILS` is the server-side access list. Accounts are created only
+for listed emails, by an email code or magic link that proves ownership. Every
+recipe RPC also requires a verified email that is still listed, so removing an
+address revokes access on the next request. The passkey RP ID is the exact
+hostname in `BETTER_AUTH_URL`.
+
+Sign-in lives at `/auth/<view>` and offers four methods, each linking to the
+others: password (`/auth/sign-in`), email code (`/auth/email-otp`), magic link
+(`/auth/magic-link`) and passkey. Forgot/reset password use
+`/auth/forgot-password` and `/auth/reset-password`. The older `/sign-in` and
+`/sign-up` paths, and `/auth/sign-up`, redirect to `/auth/sign-in`. Every method
+returns to the recipe list, or to a same-site `?redirectTo=` path such as
+`/profile`. Off-site `redirectTo`, `callbackURL` and reset `redirectTo` values are
+refused, including `//host`, `/.//host`, backslashes and control characters.
+
+There is no sign-up. A password is added from Profile ("Set password" sends a
+reset link) and changed there. Passwords are 12–128 characters, and a reset
+revokes existing sessions. Email codes are six digits, valid once for ten minutes
+with five attempts, and stored as a keyed hash. Magic links (10 minutes, stored
+hashed) and reset links (30 minutes) are single-use. Emails go only to allowlisted
+addresses; everyone else gets the same generic response. Persistent limits include
+a 60-second per-recipient cooldown, five sends per recipient per hour, an app-wide
+delivery-attempt budget (`AUTH_EMAIL_DAILY_LIMIT`, default 40 per rolling 24
+hours) and per-IP auth rate limits stored in Postgres. `/api/auth/*` forwards only
+the endpoints the app uses and returns 404 for everything else, including
+`/sign-up/email`. On phones, email codes are the most reliable method; the
+code form survives a reload by keeping only the pending email and request time in
+tab-scoped storage.
+
+Signed-in users get an avatar menu (Better Auth UI `UserButton`) with Profile and
+Sign out; sign-out returns to the homepage. `/profile` has a display name,
+optional first/last names, the read-only verified email, a profile photo,
+password and passkeys.
+
+The profile photo is shown in the header `UserButton` and managed from Profile.
+The browser crops it to a 512-pixel JPEG; `/api/profile/avatar` (GET, PUT,
+DELETE) then accepts JPEG, PNG or WebP up to 2 MB and 4 megapixels, checks the
+file signature, decodes and re-encodes it with `sharp` to a 256-pixel JPEG
+without metadata, and stores it as `bytea` in the `user_profile` table added by
+migration `0002_profile`. The photo is therefore covered by the existing
+encrypted database backups; no volume, service, credential or DNS change is
+needed. Each user can read and change only their own photo, with the same rule as
+the rest of the app (verified email still in `AUTH_ALLOWED_EMAILS`). Responses
+are `no-store`, `nosniff` and same-origin only, writes need this site's
+`Origin`, and every change gets a new version in the image URL.
+`/update-user` accepts only that server-owned URL (or `null` after removal),
+never an arbitrary image URL. The server accepts request bodies up to 2 MB plus
+headroom for this endpoint only; every other path keeps the 64 KiB limit.
+
+Brevo's free plan adds a `List-Unsubscribe` header even to transactional emails,
+which some clients show as a mailing-list banner; it cannot be removed without
+Brevo approval.
+
 ## Database connection budget
 
 The runtime role is limited to eight PostgreSQL connections. Application work
@@ -136,9 +218,22 @@ uses at most four, health checks at most one, and deployment verification or
 database CLI work at most one. Sequential deployment commands use their own
 one-connection client instead of importing the application pool. This leaves
 two slots for operator connections during a release; owner migrations use a
-separate role.
+separate role and explicitly limit their client to one connection. The shared
+application client and owner migration client use a 20-second idle timeout and a
+2-second connect timeout. Health retains its separate three-second deadline.
 
-CI exercises the real deployment client against an eight-connection test role,
-with all four application slots held open. Concurrent deployment queries must
-share one backend, health must still connect, two spare slots must remain usable,
-and a ninth connection must be rejected by PostgreSQL.
+postgres.js v4 retries a connection that PostgreSQL refuses for too many
+connections (`53300`) with backoff until `connect_timeout` has passed, where v3
+rejected at once. Every client the app, deployment checks and tests create sets
+`connect_timeout: 2`, so a refused connection fails in about three seconds
+instead of leaving requests waiting during a connection-limit spike.
+
+CI exercises the real application, deployment and health clients against an
+eight-connection test role, with all four application slots held open. Concurrent
+deployment queries must share one backend, overlapping health probes must share
+one separate connection, two spare slots must remain usable, and a ninth
+connection must be rejected by PostgreSQL within five seconds. Integration tests
+also check that a client refused by a role connection limit rejects with `53300`
+within five seconds, idle
+connection retirement and reconnection, serialized owner queries, repeatable
+migrations and the migration command's clean exit.

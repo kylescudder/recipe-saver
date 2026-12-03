@@ -1,5 +1,5 @@
 'use client'
-import { DropdownMenuTrigger } from '@radix-ui/react-dropdown-menu'
+import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import type { Column, ReactTable, RowData } from '@tanstack/react-table'
 import type { DataTableFeatures } from './data-table-features'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator
 } from '@/components/ui/dropdown-menu'
-import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
+import { SlidersHorizontal } from 'lucide-react'
 
 interface DataTableViewOptionsProps<TData extends RowData> {
   table: ReactTable<DataTableFeatures, TData>
@@ -39,12 +39,12 @@ export function DataTableViewOptions<TData extends RowData>({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <DropdownMenuPrimitive.Trigger asChild>
         <Button variant='outline' size='sm' className='ml-auto h-8 lg:flex'>
-          <IconAdjustmentsHorizontal className='mr-2 h-4 w-4' />
+          <SlidersHorizontal className='mr-2 h-4 w-4' />
           View
         </Button>
-      </DropdownMenuTrigger>
+      </DropdownMenuPrimitive.Trigger>
       <DropdownMenuContent align='end' className='w-[150px]'>
         <DropdownMenuLabel>Toggle columns</DropdownMenuLabel>
         <DropdownMenuSeparator />
