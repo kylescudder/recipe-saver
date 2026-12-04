@@ -27,6 +27,8 @@ import postgres from 'postgres'
 const DATABASE_NAME = 'recipe_e2e'
 const MIGRATE = ['bun', 'server/migrate.ts']
 const BUILD = ['bun', 'run', 'build']
+// Written by playwright.config.ts's JSON reporter, read by verify-results.ts.
+const RESULTS = 'state/design-overhaul/results.json'
 
 const run = (command: string[], env: NodeJS.ProcessEnv = process.env) => {
   const result = spawnSync(command[0], command.slice(1), {
@@ -163,6 +165,17 @@ try {
   const port = await freePort()
   const origin = `http://localhost:${port}`
   const playwrightArgs = process.argv.slice(2)
+  // Files, --grep, --project and similar select a subset of the suite;
+  // other flags (--headed, --reporter, ...) still run all of it.
+  const filtered = playwrightArgs.some(
+    (arg) =>
+      !arg.startsWith('-') ||
+      /^(-g|--grep|--grep-invert|--last-failed|--only-changed|--project|--shard|--test-list)/.test(
+        arg
+      )
+  )
+  // A stale results file must never stand in for this run's.
+  await rm(RESULTS, { force: true })
   const child = spawn(
     'bunx',
     ['--no-install', 'playwright', 'test', ...playwrightArgs],
@@ -200,8 +213,8 @@ try {
   exitCode = await new Promise<number>((resolve) =>
     child.on('exit', (code) => resolve(code ?? 1))
   )
-  // A filtered run (--grep, a file) is allowed to run fewer tests.
-  if (playwrightArgs.length === 0) {
+  // A filtered run is allowed to run fewer tests.
+  if (!filtered) {
     const verified = spawnSync('bun', ['e2e/verify-results.ts'], {
       stdio: 'inherit'
     })

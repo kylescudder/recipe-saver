@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { credentials, signInFresh } from './auth'
 import { testDatabase } from './database'
 
@@ -16,8 +16,9 @@ test('a recipe one member saves is shared with, and archived by, another member'
 }) => {
   const sql = testDatabase()
   const name = `Household ${Date.now()}`
-  const member = await signInFresh(browser, baseURL!, credentials('MEMBER'))
+  let member: BrowserContext | undefined
   try {
+    member = await signInFresh(browser, baseURL!, credentials('MEMBER'))
     await page.goto('/')
     await page.getByRole('button', { name: 'Add recipe', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Add a recipe' })
@@ -51,7 +52,7 @@ test('a recipe one member saves is shared with, and archived by, another member'
       await sql`SELECT archive FROM recipes WHERE recipe_name = ${name}`
     expect(rows).toEqual([{ archive: true }])
   } finally {
-    await member.close()
+    await member?.close()
     await sql`DELETE FROM recipes WHERE recipe_name = ${name}`
     await sql.end()
   }

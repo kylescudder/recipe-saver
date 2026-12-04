@@ -252,7 +252,7 @@ test('a database failure on save is reported, redacted and can be retried', asyn
     await sql.unsafe(`CREATE OR REPLACE FUNCTION e2e_fail_recipe_insert()
       RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'e2e simulated database failure'; END $$`)
-    await sql.unsafe(`CREATE TRIGGER e2e_fail_recipe_insert
+    await sql.unsafe(`CREATE OR REPLACE TRIGGER e2e_fail_recipe_insert
       BEFORE INSERT ON recipes FOR EACH ROW
       WHEN (NEW.recipe_name LIKE 'Server failure %')
       EXECUTE FUNCTION e2e_fail_recipe_insert()`)

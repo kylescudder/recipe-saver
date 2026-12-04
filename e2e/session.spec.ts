@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import {
   credentials,
@@ -55,6 +55,7 @@ test('signing out ends the session on the server and closes the recipe index', a
     const page = context.pages()[0]
     const cookie = await sessionCookie(context)
     expect(cookie).toBeTruthy()
+    await expect(recipeTable(page)).toBeVisible()
     await page.goto(baseURL + '/profile')
     await expect(
       page.getByRole('heading', { name: 'Your profile.' })
@@ -71,7 +72,11 @@ test('signing out ends the session on the server and closes the recipe index', a
       { headers: { cookie: `${cookie!.name}=${cookie!.value}` } }
     )
     expect(replayed.status()).toBe(401)
+    // Back goes through the profile page to the index; neither may reopen.
     await page.goBack()
+    await expect(page).toHaveURL(/sign-in/)
+    await page.goBack()
+    await expect(page).toHaveURL(/sign-in/)
     await expect(recipeTable(page)).not.toBeVisible()
     await page.goto(baseURL + '/recipes')
     await expect(page).toHaveURL(/sign-in/)
@@ -86,8 +91,9 @@ test('an expired session sends the user back to sign-in', async ({
   baseURL
 }) => {
   const sql = testDatabase()
-  const context = await signInFresh(browser, baseURL!, user())
+  let context: BrowserContext | undefined
   try {
+    context = await signInFresh(browser, baseURL!, user())
     const page = context.pages()[0]
     await expect(recipeTable(page)).toBeVisible()
     const expired = await sql`UPDATE auth_session
@@ -100,7 +106,7 @@ test('an expired session sends the user back to sign-in', async ({
     await expect(page).toHaveURL(/sign-in/)
     await expect(recipeTable(page)).not.toBeVisible()
   } finally {
-    await context.close()
+    await context?.close()
     await sql`DELETE FROM auth_session
       WHERE user_id = (SELECT id FROM auth_user WHERE email = ${user().email})`
     await sql.end()
@@ -137,13 +143,15 @@ test('removing access from a signed-in user stops the collection loading', async
 }) => {
   const sql = testDatabase()
   const { email } = user()
-  const [{ id }] = await sql`SELECT id FROM auth_user WHERE email = ${email}`
-  const context = await signInFresh(browser, baseURL!, user())
+  let id: string | undefined
+  let context: BrowserContext | undefined
   try {
+    ;[{ id }] = await sql`SELECT id FROM auth_user WHERE email = ${email}`
+    context = await signInFresh(browser, baseURL!, user())
     const page = context.pages()[0]
     await expect(recipeTable(page)).toBeVisible()
     await sql`UPDATE auth_user SET email = ${`removed-${randomUUID()}@example.test`}
-      WHERE id = ${id}`
+      WHERE id = ${id!}`
     expect(await listStatus(page, baseURL!)).toBe(401)
     const save = await page.request.post(baseURL + '/api/trpc/recipes.save', {
       data: {
@@ -170,9 +178,11 @@ test('removing access from a signed-in user stops the collection loading', async
         .length
     ).toBe(0)
   } finally {
-    await context.close()
-    await sql`UPDATE auth_user SET email = ${email} WHERE id = ${id}`
-    await sql`DELETE FROM auth_session WHERE user_id = ${id}`
+    await context?.close()
+    if (id) {
+      await sql`UPDATE auth_user SET email = ${email} WHERE id = ${id}`
+      await sql`DELETE FROM auth_session WHERE user_id = ${id}`
+    }
     await sql.end()
   }
 })
