@@ -2,12 +2,14 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { hashPassword } from 'better-auth/crypto'
 import postgres from 'postgres'
 import { database, migrate, orm, type Database } from '../src/server/db'
 import {
   betterAuthIdentity,
   createRecipeSaverAuth
 } from '../src/server/auth-factory'
+import { authAccount, authUser } from '../src/server/auth-schema'
 import { createTrpcHandler } from '../src/server/trpc-handler'
 import { createProfileHandler } from '../src/server/profile-handler'
 import sharp from 'sharp'
@@ -481,6 +483,89 @@ test('unverified or uninvited accounts cannot read recipes or enroll passkeys', 
       )
     ).status
   ).toBe(200)
+})
+
+test('sign-in is refused, without starting a session, for removed or unverified addresses', async () => {
+  const fixture = await authFixture()
+  const password = 'Disposable Password123!'
+  async function credentialUser(email: string, emailVerified: boolean) {
+    const id = randomUUID()
+    await fixture.db
+      .insert(authUser)
+      .values({ id, name: 'Fixture', email, emailVerified })
+    await fixture.db.insert(authAccount).values({
+      id: randomUUID(),
+      accountId: id,
+      providerId: 'credential',
+      userId: id,
+      password: await hashPassword(password)
+    })
+    return id
+  }
+  const sessionsFor = async (userId: string) =>
+    (await owner`SELECT 1 FROM auth_session WHERE user_id = ${userId}`).length
+  const hasSessionCookie = (response: Response) =>
+    response.headers.getSetCookie().some((c) => c.includes('session_token='))
+  const removed = await credentialUser('removed@example.com', true)
+  const unverified = await credentialUser('second@example.com', false)
+  const cook = await credentialUser('cook@example.com', true)
+
+  // A wrong password still gets the ordinary answer, so the refusal below
+  // reveals nothing to someone who does not hold the credential.
+  expect(
+    (
+      await fixture.request('/sign-in/email', {
+        email: 'removed@example.com',
+        password: 'not-the-password'
+      })
+    ).status
+  ).toBe(401)
+  // Better Auth refuses unverified passwords itself ("Email not verified");
+  // the session hook is what stops the removed address.
+  for (const [email, userId, message] of [
+    ['removed@example.com', removed, 'This account does not have access.'],
+    ['second@example.com', unverified, 'Email not verified']
+  ] as const) {
+    await owner`DELETE FROM auth_rate_limit`
+    const refused = await fixture.request('/sign-in/email', { email, password })
+    expect(refused.status).toBe(403)
+    expect((await refused.json()).message).toBe(message)
+    expect(hasSessionCookie(refused)).toBe(false)
+    expect(await sessionsFor(userId)).toBe(0)
+  }
+
+  // Removing an address revokes sign-in for an account that used to work.
+  await owner`DELETE FROM auth_rate_limit`
+  const signedIn = await fixture.request('/sign-in/email', {
+    email: 'cook@example.com',
+    password
+  })
+  expect(signedIn.status).toBe(200)
+  expect(hasSessionCookie(signedIn)).toBe(true)
+  const revokedAuth = createRecipeSaverAuth(
+    fixture.db,
+    { ...fixture.settings, allowedEmails: ['second@example.com'] },
+    async () => {},
+    async () => {}
+  )
+  await owner`DELETE FROM auth_rate_limit`
+  const revoked = await revokedAuth.handler(
+    new Request(origin + '/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'Content-Type': 'application/json',
+        'CF-Connecting-IP': '203.0.113.' + ++fixtureNumber
+      },
+      body: JSON.stringify({ email: 'cook@example.com', password })
+    })
+  )
+  expect(revoked.status).toBe(403)
+  expect((await revoked.json()).message).toBe(
+    'This account does not have access.'
+  )
+  expect(hasSessionCookie(revoked)).toBe(false)
+  expect(await sessionsFor(cook)).toBe(1)
 })
 
 test('profile updates accept names only, from this site', async () => {

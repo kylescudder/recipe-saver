@@ -2,8 +2,10 @@
 //
 // 1. Starts a throwaway Postgres cluster (initdb in a temp dir, free port),
 //    unless E2E_DATABASE_URL already names a disposable local database.
-// 2. Migrates it and seeds a throwaway, verified password user. The random
-//    credentials exist only in this process and the Playwright child.
+// 2. Migrates it and seeds throwaway, verified password users: one invited,
+//    and one whose address is not on the allowlist, as after access is
+//    removed. The random credentials exist only in this process and the
+//    Playwright child.
 // 3. Builds the app, then runs Playwright. playwright.config.ts starts the
 //    production server against the throwaway database on a free port.
 // 4. Stops the cluster and deletes its directory, even on failure.
@@ -125,8 +127,8 @@ async function throwawayDatabase() {
   return `postgres://postgres@127.0.0.1:${port}/${DATABASE_NAME}`
 }
 
-async function seedUser(databaseUrl: string) {
-  const email = `e2e-${randomUUID()}@example.test`
+async function seedUser(databaseUrl: string, prefix = 'e2e') {
+  const email = `${prefix}-${randomUUID()}@example.test`
   const password = randomBytes(24).toString('base64url')
   const userId = randomUUID()
   const sql = postgres(databaseUrl, {
@@ -150,6 +152,7 @@ try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })
   const user = await seedUser(databaseUrl)
+  const outsider = await seedUser(databaseUrl, 'e2e-former-member')
   if (process.env.E2E_SKIP_BUILD !== '1') run(BUILD)
 
   const port = await freePort()
@@ -166,6 +169,8 @@ try {
         E2E_DATABASE_URL: databaseUrl,
         E2E_USERNAME: user.email,
         E2E_PASSWORD: user.password,
+        E2E_OUTSIDER_USERNAME: outsider.email,
+        E2E_OUTSIDER_PASSWORD: outsider.password,
         // Production server settings for the throwaway environment. Email is
         // never sent: the seeded user signs in with a password.
         NODE_ENV: 'test',
