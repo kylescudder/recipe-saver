@@ -8,6 +8,7 @@ import {
   submitSignIn
 } from './auth'
 import { testDatabase } from './database'
+import { capture } from './evidence'
 
 // These journeys sign the E2E_REVOCABLE user in through the real sign-in page
 // in their own browser contexts, then expire, tamper with or revoke that
@@ -23,7 +24,7 @@ const listStatus = async (page: Page, baseURL: string) =>
 test('a signed-in session survives a reload and a new browser window', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const context = await signInFresh(browser, baseURL!, user())
   try {
     const page = context.pages()[0]
@@ -37,6 +38,7 @@ test('a signed-in session survives a reload and a new browser window', async ({
       const again = await reopened.newPage()
       await again.goto(baseURL + '/recipes')
       await expect(recipeTable(again)).toBeVisible()
+      await capture(again, info, 'reopened-window-signed-in')
       await expect(again).not.toHaveURL(/sign-in/)
     } finally {
       await reopened.close()
@@ -49,7 +51,7 @@ test('a signed-in session survives a reload and a new browser window', async ({
 test('signing out ends the session on the server and closes the recipe index', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const context = await signInFresh(browser, baseURL!, user())
   try {
     const page = context.pages()[0]
@@ -81,6 +83,7 @@ test('signing out ends the session on the server and closes the recipe index', a
     await page.goto(baseURL + '/recipes')
     await expect(page).toHaveURL(/sign-in/)
     await expect(recipeTable(page)).not.toBeVisible()
+    await capture(page, info, 'signed-out-back-and-recipes')
   } finally {
     await context.close()
   }
@@ -89,7 +92,7 @@ test('signing out ends the session on the server and closes the recipe index', a
 test('an expired session sends the user back to sign-in', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const sql = testDatabase()
   let context: BrowserContext | undefined
   try {
@@ -105,6 +108,7 @@ test('an expired session sends the user back to sign-in', async ({
     await page.reload()
     await expect(page).toHaveURL(/sign-in/)
     await expect(recipeTable(page)).not.toBeVisible()
+    await capture(page, info, 'expired-session-sign-in')
   } finally {
     await context?.close()
     await sql`DELETE FROM auth_session
@@ -113,7 +117,10 @@ test('an expired session sends the user back to sign-in', async ({
   }
 })
 
-test('a tampered session cookie is refused', async ({ browser, baseURL }) => {
+test('a tampered session cookie is refused', async ({
+  browser,
+  baseURL
+}, info) => {
   const context = await signInFresh(browser, baseURL!, user())
   try {
     const page = context.pages()[0]
@@ -127,6 +134,7 @@ test('a tampered session cookie is refused', async ({ browser, baseURL }) => {
     await page.reload()
     await expect(page).toHaveURL(/sign-in/)
     await expect(recipeTable(page)).not.toBeVisible()
+    await capture(page, info, 'tampered-cookie-sign-in')
   } finally {
     await context.close()
   }
@@ -140,7 +148,7 @@ test('a tampered session cookie is refused', async ({ browser, baseURL }) => {
 test('removing access from a signed-in user stops the collection loading', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const sql = testDatabase()
   const { email } = user()
   let id: string | undefined
@@ -173,6 +181,7 @@ test('removing access from a signed-in user stops the collection loading', async
       page.getByRole('heading', { name: 'We couldn’t open the index.' })
     ).toBeVisible()
     await expect(recipeTable(page)).not.toBeVisible()
+    await capture(page, info, 'access-removed-index-error')
     expect(
       (await sql`SELECT 1 FROM recipes WHERE recipe_name = 'Revoked write'`)
         .length
@@ -193,13 +202,14 @@ test('removing access from a signed-in user stops the collection loading', async
 test('sign-in returns to the page that was asked for, and only on this site', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const origin = new URL(baseURL!).origin
   const context = await signInFresh(browser, baseURL!, user(), '/recipes')
   try {
     const page = context.pages()[0]
     await expect(page).toHaveURL(origin + '/recipes')
     await expect(recipeTable(page)).toBeVisible()
+    await capture(page, info, 'redirected-to-recipes')
   } finally {
     await context.close()
   }
@@ -217,6 +227,7 @@ test('sign-in returns to the page that was asked for, and only on this site', as
     await submitSignIn(page, user())
     expect(new URL(page.url()).origin).toBe(origin)
     await expect(indexHeading(page)).toBeVisible()
+    await capture(page, info, 'offsite-redirect-stays-home')
   } finally {
     await offsite.close()
   }

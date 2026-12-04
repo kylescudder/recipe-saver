@@ -38,7 +38,8 @@ export default defineConfig({
     storageState: 'state/design-overhaul/auth.json',
     viewport: { width: 1280, height: 800 },
     colorScheme: 'light',
-    screenshot: 'only-on-failure',
+    // E2E_EVIDENCE=1 keeps an end-of-test screenshot of every test for PRs.
+    screenshot: process.env.E2E_EVIDENCE ? 'on' : 'only-on-failure',
     // Authenticated network traces can contain session credentials.
     trace: 'off'
   }

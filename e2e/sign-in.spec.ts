@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { resetSignInRateLimit, sessionCookie, submitSignIn } from './auth'
+import { capture } from './evidence'
 
 test.beforeEach(resetSignInRateLimit)
 
@@ -9,7 +10,7 @@ test.beforeEach(resetSignInRateLimit)
 test('a wrong password is rejected and does not open the recipe index', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const email = process.env.E2E_USERNAME
   if (!email) throw new Error('E2E_USERNAME is required')
   const context = await browser.newContext({
@@ -28,6 +29,7 @@ test('a wrong password is rejected and does not open the recipe index', async ({
   await expect(
     page.getByRole('heading', { name: 'Your recipe index' })
   ).not.toBeVisible()
+  await capture(page, info, 'wrong-password-rejected')
   await page.goto(baseURL + '/recipes')
   await expect(page).toHaveURL(/sign-in/)
   await context.close()
@@ -83,7 +85,7 @@ test('an address that is no longer invited cannot sign in, even with the right p
 test('repeated wrong passwords are throttled, even before the right one', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   const email = process.env.E2E_USERNAME
   const password = process.env.E2E_PASSWORD
   if (!email || !password)
@@ -109,6 +111,7 @@ test('repeated wrong passwords are throttled, even before the right one', async 
     await expect(page).toHaveURL(/sign-in/)
     expect(await sessionCookie(context)).toBeUndefined()
     await page.locator('#password').fill('')
+    await capture(page, info, 'sign-in-throttled')
   } finally {
     await context.close()
     await resetSignInRateLimit()
