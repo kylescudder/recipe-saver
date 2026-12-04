@@ -110,8 +110,9 @@ test('repeated wrong passwords are throttled, even before the right one', async 
     )
     await expect(page).toHaveURL(/sign-in/)
     expect(await sessionCookie(context)).toBeUndefined()
-    await page.locator('#password').fill('')
+    // The password field renders masked; it is cleared after the capture.
     await capture(page, info, 'sign-in-throttled')
+    await page.locator('#password').fill('')
   } finally {
     await context.close()
     await resetSignInRateLimit()
