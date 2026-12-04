@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { credentials, signInFresh } from './auth'
 import { testDatabase } from './database'
+import { capture } from './evidence'
 
 // Recipe Saver is one shared household collection: every invited member sees
 // and can archive every recipe. Archiving keeps the row; it is not a delete.
@@ -13,7 +14,7 @@ test('a recipe one member saves is shared with, and archived by, another member'
   page,
   browser,
   baseURL
-}) => {
+}, info) => {
   const sql = testDatabase()
   const name = `Household ${Date.now()}`
   let member: BrowserContext | undefined
@@ -33,6 +34,7 @@ test('a recipe one member saves is shared with, and archived by, another member'
     await other.goto(baseURL + '/')
     await expect(await find(other, name)).toBeVisible()
     await expect(other.getByText('Household Basics')).toBeVisible()
+    await capture(other, info, 'member-sees-shared-recipe')
     await other.getByRole('button', { name: `Options for ${name}` }).click()
     const archived = other.waitForResponse(
       (response) =>
@@ -48,6 +50,7 @@ test('a recipe one member saves is shared with, and archived by, another member'
     await expect(
       page.getByRole('heading', { name: 'No recipe by that name.' })
     ).toBeVisible()
+    await capture(page, info, 'archived-by-member-gone')
     const rows =
       await sql`SELECT archive FROM recipes WHERE recipe_name = ${name}`
     expect(rows).toEqual([{ archive: true }])

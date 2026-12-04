@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { testDatabase } from './database'
+import { capture } from './evidence'
 
 async function openRecipe(page: Page) {
   await page.getByRole('button', { name: 'Add recipe', exact: true }).click()
@@ -188,7 +189,10 @@ test('keyboard dialog dismissal returns focus to the add button', async ({
   ).toBeFocused()
 })
 
-test('signed-out access redirects to sign-in', async ({ browser, baseURL }) => {
+test('signed-out access redirects to sign-in', async ({
+  browser,
+  baseURL
+}, info) => {
   const context = await browser.newContext({
     storageState: { cookies: [], origins: [] }
   })
@@ -201,6 +205,7 @@ test('signed-out access redirects to sign-in', async ({ browser, baseURL }) => {
   await expect(
     page.getByRole('searchbox', { name: 'Search recipes' })
   ).not.toBeVisible()
+  await capture(page, info, 'signed-out-redirected')
   await context.close()
 })
 
@@ -245,7 +250,7 @@ test('failed save and archive keep the recipe available to retry', async ({
 // tRPC handler, its error redaction and the dialog's error state.
 test('a database failure on save is reported, redacted and can be retried', async ({
   page
-}) => {
+}, info) => {
   const sql = testDatabase()
   const name = `Server failure ${Date.now()}`
   try {
@@ -273,6 +278,7 @@ test('a database failure on save is reported, redacted and can be retried', asyn
       'Your recipe could not be saved.'
     )
     await expect(dialog.getByLabel('Recipe name')).toHaveValue(name)
+    await capture(page, info, 'database-failure-alert')
     expect(
       await sql`SELECT 1 FROM recipes WHERE recipe_name = ${name}`
     ).toHaveLength(0)

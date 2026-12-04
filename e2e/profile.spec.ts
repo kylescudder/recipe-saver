@@ -1,13 +1,14 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
 import { credentials, signInFresh } from './auth'
 import { testDatabase } from './database'
+import { capture } from './evidence'
 
 // Signs in first and then opens /profile: signing in with redirectTo=/profile
 // currently lands back on sign-in (see session.spec.ts).
 test('a profile name change is validated and persists after reload', async ({
   browser,
   baseURL
-}) => {
+}, info) => {
   // The member account, so the main user's name stays as seeded.
   const { email } = credentials('MEMBER')
   const sql = testDatabase()
@@ -28,6 +29,7 @@ test('a profile name change is validated and persists after reload', async ({
     await name.fill('   ')
     await save.click()
     await expect(page.getByText('This field is required')).toBeVisible()
+    await capture(page, info, 'blank-name-rejected')
     await page.reload()
     await expect(name).toHaveValue(original!)
 
@@ -35,6 +37,7 @@ test('a profile name change is validated and persists after reload', async ({
     await name.fill(updated)
     await save.click()
     await expect(page.getByText('Profile updated successfully')).toBeVisible()
+    await capture(page, info, 'name-updated')
     await page.reload()
     await expect(name).toHaveValue(updated)
     const [stored] =
