@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { testDatabase } from './database'
+import { capture } from './evidence'
 
 async function openRecipe(page: Page) {
   await page.getByRole('button', { name: 'Add recipe', exact: true }).click()
@@ -188,7 +189,10 @@ test('keyboard dialog dismissal returns focus to the add button', async ({
   ).toBeFocused()
 })
 
-test('signed-out access redirects to sign-in', async ({ browser, baseURL }) => {
+test('signed-out access redirects to sign-in', async ({
+  browser,
+  baseURL
+}, info) => {
   const context = await browser.newContext({
     storageState: { cookies: [], origins: [] }
   })
@@ -201,6 +205,7 @@ test('signed-out access redirects to sign-in', async ({ browser, baseURL }) => {
   await expect(
     page.getByRole('searchbox', { name: 'Search recipes' })
   ).not.toBeVisible()
+  await capture(page, info, 'signed-out-redirected')
   await context.close()
 })
 
@@ -238,6 +243,61 @@ test('failed save and archive keep the recipe available to retry', async ({
   await page.getByRole('button', { name: `Options for ${name}` }).click()
   await page.getByRole('menuitem', { name: 'Archive recipe' }).click()
   await expect(page.getByRole('cell', { name, exact: true })).not.toBeVisible()
+})
+
+// A real server-side failure, not a network abort: a temporary trigger makes
+// PostgreSQL refuse the insert, so the request goes through the production
+// tRPC handler, its error redaction and the dialog's error state.
+test('a database failure on save is reported, redacted and can be retried', async ({
+  page
+}, info) => {
+  const sql = testDatabase()
+  const name = `Server failure ${Date.now()}`
+  try {
+    await sql.unsafe(`CREATE OR REPLACE FUNCTION e2e_fail_recipe_insert()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'e2e simulated database failure'; END $$`)
+    await sql.unsafe(`CREATE OR REPLACE TRIGGER e2e_fail_recipe_insert
+      BEFORE INSERT ON recipes FOR EACH ROW
+      WHEN (NEW.recipe_name LIKE 'Server failure %')
+      EXECUTE FUNCTION e2e_fail_recipe_insert()`)
+    await page.goto('/')
+    const dialog = await openRecipe(page)
+    await dialog.getByLabel('Recipe name').fill(name)
+    await dialog.getByLabel('Recipe link').fill('https://example.com/failure')
+    const failed = page.waitForResponse((response) =>
+      response.url().includes('recipes.save')
+    )
+    await dialog.getByRole('button', { name: 'Save recipe' }).click()
+    const response = await failed
+    expect(response.status()).toBe(500)
+    const body = await response.text()
+    expect(body).toContain('The request could not be completed')
+    expect(body).not.toContain('e2e simulated database failure')
+    await expect(dialog.getByRole('alert')).toContainText(
+      'Your recipe could not be saved.'
+    )
+    await expect(dialog.getByLabel('Recipe name')).toHaveValue(name)
+    await capture(page, info, 'database-failure-alert')
+    expect(
+      await sql`SELECT 1 FROM recipes WHERE recipe_name = ${name}`
+    ).toHaveLength(0)
+
+    await sql.unsafe('DROP TRIGGER e2e_fail_recipe_insert ON recipes')
+    await dialog.getByRole('button', { name: 'Save recipe' }).click()
+    await expect(dialog).not.toBeVisible()
+    await page.reload()
+    await page.getByRole('searchbox', { name: 'Search recipes' }).fill(name)
+    await expect(page.getByRole('cell', { name, exact: true })).toBeVisible()
+    expect(
+      await sql`SELECT 1 FROM recipes WHERE recipe_name = ${name}`
+    ).toHaveLength(1)
+  } finally {
+    await sql.unsafe('DROP TRIGGER IF EXISTS e2e_fail_recipe_insert ON recipes')
+    await sql.unsafe('DROP FUNCTION IF EXISTS e2e_fail_recipe_insert()')
+    await sql`DELETE FROM recipes WHERE recipe_name = ${name}`
+    await sql.end()
+  }
 })
 
 test('the index recovers from a failed load', async ({ page }) => {
