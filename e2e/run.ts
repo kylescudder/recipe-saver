@@ -2,13 +2,16 @@
 //
 // 1. Starts a throwaway Postgres cluster (initdb in a temp dir, free port),
 //    unless E2E_DATABASE_URL already names a disposable local database.
-// 2. Migrates it and seeds throwaway, verified password users: one invited,
-//    and one whose address is not on the allowlist, as after access is
-//    removed. The random credentials exist only in this process and the
-//    Playwright child.
+// 2. Migrates it and seeds throwaway, verified password users: the main
+//    invited user, a second invited household member, an invited user whose
+//    session and access the session tests expire or revoke, and one whose
+//    address is not on the allowlist, as after access is removed. The random
+//    credentials exist only in this process and the Playwright child.
 // 3. Builds the app, then runs Playwright. playwright.config.ts starts the
 //    production server against the throwaway database on a free port.
-// 4. Stops the cluster and deletes its directory, even on failure.
+// 4. After a full run (no Playwright arguments), e2e/verify-results.ts fails
+//    the run if any test failed, was skipped, was flaky or went missing.
+// 5. Stops the cluster and deletes its directory, even on failure.
 //
 // No production data, accounts or secrets are used.
 import { spawn, spawnSync } from 'node:child_process'
@@ -152,14 +155,17 @@ try {
   const databaseUrl = await throwawayDatabase()
   run(MIGRATE, { ...process.env, DATABASE_URL: databaseUrl })
   const user = await seedUser(databaseUrl)
+  const member = await seedUser(databaseUrl, 'e2e-member')
+  const revocable = await seedUser(databaseUrl, 'e2e-revocable')
   const outsider = await seedUser(databaseUrl, 'e2e-former-member')
   if (process.env.E2E_SKIP_BUILD !== '1') run(BUILD)
 
   const port = await freePort()
   const origin = `http://localhost:${port}`
+  const playwrightArgs = process.argv.slice(2)
   const child = spawn(
     'bunx',
-    ['--no-install', 'playwright', 'test', ...process.argv.slice(2)],
+    ['--no-install', 'playwright', 'test', ...playwrightArgs],
     {
       stdio: 'inherit',
       env: {
@@ -169,10 +175,14 @@ try {
         E2E_DATABASE_URL: databaseUrl,
         E2E_USERNAME: user.email,
         E2E_PASSWORD: user.password,
+        E2E_MEMBER_USERNAME: member.email,
+        E2E_MEMBER_PASSWORD: member.password,
+        E2E_REVOCABLE_USERNAME: revocable.email,
+        E2E_REVOCABLE_PASSWORD: revocable.password,
         E2E_OUTSIDER_USERNAME: outsider.email,
         E2E_OUTSIDER_PASSWORD: outsider.password,
         // Production server settings for the throwaway environment. Email is
-        // never sent: the seeded user signs in with a password.
+        // never sent: the seeded users sign in with a password.
         NODE_ENV: 'test',
         PORT: String(port),
         DATABASE_URL: databaseUrl,
@@ -181,13 +191,22 @@ try {
         BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
         BREVO_API_KEY: 'e2e-unused',
         AUTH_EMAIL_FROM: 'e2e@example.test',
-        AUTH_ALLOWED_EMAILS: user.email
+        AUTH_ALLOWED_EMAILS: [user, member, revocable]
+          .map(({ email }) => email)
+          .join(',')
       }
     }
   )
   exitCode = await new Promise<number>((resolve) =>
     child.on('exit', (code) => resolve(code ?? 1))
   )
+  // A filtered run (--grep, a file) is allowed to run fewer tests.
+  if (playwrightArgs.length === 0) {
+    const verified = spawnSync('bun', ['e2e/verify-results.ts'], {
+      stdio: 'inherit'
+    })
+    if (verified.status !== 0) exitCode ||= verified.status ?? 1
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
 } finally {
