@@ -40,14 +40,24 @@ at Herman's shared production administrator connection.
 `bun run test:e2e` runs the Playwright journeys against the production build. It
 covers website and cookbook saves, validation, reload persistence,
 search, archive, sorting, pagination, column visibility, appearance, keyboard
-focus and signed-out access at desktop and mobile widths.
+focus and signed-out access at desktop and mobile widths. It also covers
+sign-in, sign-out, sign-in redirects and throttling, expired, tampered and
+revoked sessions, signed-out and invalid API calls, sharing between two
+household members, profile names, and a real database failure on save.
 
 It needs no setup beyond Homebrew Postgres (`brew install postgresql@18`).
 `e2e/run.ts` creates a throwaway Postgres cluster on a free port, migrates it,
-seeds a throwaway verified user with a random password, builds the app and lets
-Playwright start `bun run start` against that database. The cluster and its
-directory are deleted afterwards, and the credentials never leave the process.
-No production data, account or email delivery is involved.
+seeds throwaway verified users with random passwords (three invited, one
+outside the allowlist), builds the app and lets Playwright start
+`bun run start` against that database. The cluster and its directory are
+deleted afterwards, and the credentials never leave the process. No production
+data, account or email delivery is involved.
+
+After a full run, `e2e/verify-results.ts` fails the run if any test failed, was
+skipped, was flaky or went missing (fewer than its `MINIMUM_TESTS`); raise that
+number when adding journeys. Filtered runs skip this check. CI also rejects
+`test.only` (`forbidOnly`), and ESLint rejects committed `only`, `skip`,
+`todo` and `fixme` tests.
 
 To reuse a database you manage, set `E2E_DATABASE_URL` to a disposable local
 database whose name starts with `recipe_e2e` or `recipe_redesign`; tests delete
@@ -69,7 +79,12 @@ bun run test:e2e
 Reports and screenshots are written under ignored `state/design-overhaul/`.
 Login is excluded from screenshots and traces; the saved browser session is
 private and ignored. Network-failure tests deliberately interrupt individual RPC
-requests; successful saves and reloads use the real API and PostgreSQL.
+requests; successful saves and reloads use the real API and PostgreSQL. The
+server-failure test adds a temporary PostgreSQL trigger instead, so the real
+handler fails. Tests that sign in on purpose reset Better Auth's rate-limit
+rows in the throwaway database first; a separate test checks the limit itself.
+Email codes, magic links, passkeys and real Brevo delivery are not exercised in
+the browser.
 
 ## Herman production
 
