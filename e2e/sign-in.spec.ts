@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test'
+import { resetSignInRateLimit, sessionCookie, submitSignIn } from './auth'
+
+test.beforeEach(resetSignInRateLimit)
 
 // Sign-in is served by Better Auth. A rejected password must not start a
 // session: the signed-out user stays on the sign-in page and the recipe index
@@ -17,8 +20,11 @@ test('a wrong password is rejected and does not open the recipe index', async ({
   await page.locator('#email').fill(email)
   await page.locator('#password').fill('not-the-password-' + Date.now())
   await page.getByRole('button', { name: 'Sign In', exact: true }).click()
-  await page.waitForLoadState('networkidle')
+  await expect(page.getByRole('alert')).toContainText(
+    'Invalid email or password'
+  )
   await expect(page).toHaveURL(/sign-in/)
+  expect(await sessionCookie(context)).toBeUndefined()
   await expect(
     page.getByRole('heading', { name: 'Your recipe index' })
   ).not.toBeVisible()
@@ -69,5 +75,42 @@ test('an address that is no longer invited cannot sign in, even with the right p
     await expect(page).toHaveURL(/sign-in/)
   } finally {
     await context.close()
+  }
+})
+
+// Password sign-in is limited to 5 attempts a minute per client IP. Once the
+// limit is reached even the right password is refused until it resets.
+test('repeated wrong passwords are throttled, even before the right one', async ({
+  browser,
+  baseURL
+}) => {
+  const email = process.env.E2E_USERNAME
+  const password = process.env.E2E_PASSWORD
+  if (!email || !password)
+    throw new Error('E2E_USERNAME and E2E_PASSWORD are required')
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] }
+  })
+  try {
+    const page = await context.newPage()
+    await page.goto(baseURL + '/sign-in')
+    const alert = page.getByRole('alert')
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await submitSignIn(
+        page,
+        { email, password: `wrong-password-${attempt}-${Date.now()}` },
+        () => expect(alert).toContainText('Invalid email or password')
+      )
+      await page.reload()
+    }
+    await submitSignIn(page, { email, password }, () =>
+      expect(alert).toContainText('Too many requests')
+    )
+    await expect(page).toHaveURL(/sign-in/)
+    expect(await sessionCookie(context)).toBeUndefined()
+    await page.locator('#password').fill('')
+  } finally {
+    await context.close()
+    await resetSignInRateLimit()
   }
 })
