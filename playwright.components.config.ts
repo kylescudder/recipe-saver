@@ -5,6 +5,7 @@ export default defineConfig({
   testDir: './tests/ui',
   testMatch: '*.spec.ts',
   workers: 1,
+  forbidOnly: !!process.env.CI,
   outputDir: 'state/ui-consistency/test-results',
   reporter: 'list',
   use: {
