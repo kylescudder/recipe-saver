@@ -36,7 +36,7 @@ for (const width of [1280, 390]) {
     await expect(
       page.getByRole('cell', { name: `${title} website`, exact: true })
     ).toBeVisible()
-    const link = page.getByRole('link', { name: /bbcgoodfood.com/ }).first()
+    const link = page.getByRole('link', { name: 'bbcgoodfood.com' }).first()
     await expect(link).toHaveAttribute(
       'href',
       'https://www.bbcgoodfood.com/recipes/easy-vegan-pancakes'
