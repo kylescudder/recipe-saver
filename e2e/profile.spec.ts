@@ -4,8 +4,6 @@ import { credentials, signInFresh } from './auth'
 import { testDatabase } from './database'
 import { capture } from './evidence'
 
-// Signs in first and then opens /profile: signing in with redirectTo=/profile
-// currently lands back on sign-in (see session.spec.ts).
 test('a profile name change is validated and persists after reload', async ({
   browser,
   baseURL
@@ -18,9 +16,13 @@ test('a profile name change is validated and persists after reload', async ({
   try {
     ;[{ name: original }] =
       await sql`SELECT name FROM auth_user WHERE email = ${email}`
-    context = await signInFresh(browser, baseURL!, credentials('MEMBER'))
+    context = await signInFresh(
+      browser,
+      baseURL!,
+      credentials('MEMBER'),
+      '/profile'
+    )
     const page = context.pages()[0]
-    await page.goto(baseURL + '/profile')
     await expect(
       page.getByRole('heading', { name: 'Your profile.' })
     ).toBeVisible()

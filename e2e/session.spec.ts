@@ -197,20 +197,20 @@ test('removing access from a signed-in user stops the collection loading', async
   }
 })
 
-// /recipes rather than /profile: the profile page currently sends a user who
-// has just signed in back to sign-in (reported separately), so it cannot yet
-// prove the redirect. The off-site case must stay on this origin.
+// Signing in from /profile returns to the profile, not to sign-in again: the
+// page used to act on a stale signed-out session and bounce. The off-site case
+// must stay on this origin.
 test('sign-in returns to the page that was asked for, and only on this site', async ({
   browser,
   baseURL
 }, info) => {
   const origin = new URL(baseURL!).origin
-  const context = await signInFresh(browser, baseURL!, user(), '/recipes')
+  const context = await signInFresh(browser, baseURL!, user(), '/profile')
   try {
     const page = context.pages()[0]
-    await expect(page).toHaveURL(origin + '/recipes')
-    await expect(recipeTable(page)).toBeVisible()
-    await capture(page, info, 'redirected-to-recipes')
+    await expect(page.getByLabel('Display name', { exact: true })).toBeVisible()
+    await expect(page).toHaveURL(origin + '/profile')
+    await capture(page, info, 'redirected-to-profile')
   } finally {
     await context.close()
   }
