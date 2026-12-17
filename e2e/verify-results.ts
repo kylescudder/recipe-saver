@@ -3,7 +3,7 @@
 // Raise MINIMUM_TESTS when adding journeys.
 import { readFile } from 'node:fs/promises'
 
-const MINIMUM_TESTS = 22
+const MINIMUM_TESTS = 23
 const file = 'state/design-overhaul/results.json'
 
 let stats: {
