@@ -1,7 +1,12 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  QueryClientProvider
+} from '@tanstack/react-query'
 import { HeadContent, Outlet, Scripts } from '@tanstack/react-router'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import type { AppRouter } from '@/server/router'
 import { TRPCProvider } from '@/lib/trpc'
 import Topbar from '@/components/shared/Topbar'
@@ -51,10 +56,41 @@ export function RootComponent() {
   )
 }
 
+const isUnauthorized = (error: unknown) =>
+  error instanceof TRPCClientError &&
+  (error.data as { code?: string } | undefined)?.code === 'UNAUTHORIZED'
+
+// The server refuses a session whose address has left AUTH_ALLOWED_EMAILS,
+// though Better Auth still reports it as signed in. Sign it out so the cookie,
+// the server and the session store agree; the signed-out shell then returns
+// to sign-in, which refuses the address.
+function signOutWhenRefused() {
+  let signingOut = false
+  return (error: unknown) => {
+    if (signingOut || !isUnauthorized(error)) return
+    signingOut = true
+    void authClient
+      .signOut()
+      .catch(() => undefined)
+      .finally(() => {
+        signingOut = false
+      })
+  }
+}
+
 function SessionApp({ account }: { account: ReactNode }) {
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
-  )
+  const [queryClient] = useState(() => {
+    const onError = signOutWhenRefused()
+    return new QueryClient({
+      queryCache: new QueryCache({ onError }),
+      mutationCache: new MutationCache({ onError }),
+      defaultOptions: {
+        queries: {
+          retry: (failures, error) => !isUnauthorized(error) && failures < 1
+        }
+      }
+    })
+  })
   const [trpcClient] = useState(() =>
     createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: '/api/trpc' })]

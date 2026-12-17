@@ -143,10 +143,9 @@ test('a tampered session cookie is refused', async ({
 
 // Removing an address from AUTH_ALLOWED_EMAILS takes effect on the next
 // request. Changing the account's address to one off the list is the same
-// check without restarting the server. Today the session itself stays valid,
-// so the page stays on the index and shows its load error instead of sending
-// the user to sign-in; this test pins that behaviour and that no recipe leaks.
-test('removing access from a signed-in user stops the collection loading', async ({
+// check without restarting the server. The app then signs the session out and
+// returns to sign-in, which refuses the address; no recipe leaks on the way.
+test('removing access from a signed-in user signs them out', async ({
   browser,
   baseURL
 }, info) => {
@@ -159,6 +158,9 @@ test('removing access from a signed-in user stops the collection loading', async
     context = await signInFresh(browser, baseURL!, user())
     const page = context.pages()[0]
     await expect(recipeTable(page)).toBeVisible()
+    // Earlier journeys leave this user's other sessions; follow this one.
+    const [{ id: sessionId }] = await sql`SELECT id FROM auth_session
+      WHERE user_id = ${id!} ORDER BY created_at DESC LIMIT 1`
     await sql`UPDATE auth_user SET email = ${`removed-${randomUUID()}@example.test`}
       WHERE id = ${id!}`
     expect(await listStatus(page, baseURL!)).toBe(401)
@@ -178,22 +180,27 @@ test('removing access from a signed-in user stops the collection loading', async
     )
     await page.reload()
     expect((await listed).status()).toBe(401)
-    await expect(
-      page.getByRole('heading', { name: 'We couldn’t open the index.' })
-    ).toBeVisible()
+    await page.waitForURL(/\/auth\/sign-in/)
+    await expect(page.locator('#email')).toBeEditable()
     await expect(recipeTable(page)).not.toBeVisible()
-    await capture(page, info, 'access-removed-index-error')
+    await expect.poll(() => sessionCookie(context!)).toBeUndefined()
+    expect(
+      await sql`SELECT 1 FROM auth_session WHERE id = ${sessionId}`
+    ).toHaveLength(0)
+    await capture(page, info, 'access-removed-signed-out')
     expect(
       (await sql`SELECT 1 FROM recipes WHERE recipe_name = 'Revoked write'`)
         .length
     ).toBe(0)
   } finally {
-    await context?.close()
+    // Restore the account before closing the browser, so a timed-out run
+    // cannot leave it refused for the tests after it.
     if (id) {
       await sql`UPDATE auth_user SET email = ${email} WHERE id = ${id}`
       await sql`DELETE FROM auth_session WHERE user_id = ${id}`
     }
     await sql.end()
+    await context?.close()
   }
 })
 
