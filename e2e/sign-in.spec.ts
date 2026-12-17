@@ -1,8 +1,6 @@
-import { test, expect } from '@playwright/test'
-import { resetSignInRateLimit, sessionCookie, submitSignIn } from './auth'
+import { test, expect } from './fixtures'
+import { resetRateLimits, sessionCookie, submitSignIn } from './auth'
 import { capture } from './evidence'
-
-test.beforeEach(resetSignInRateLimit)
 
 // Sign-in is served by Better Auth. A rejected password must not start a
 // session: the signed-out user stays on the sign-in page and the recipe index
@@ -115,6 +113,6 @@ test('repeated wrong passwords are throttled, even before the right one', async 
     await page.locator('#password').fill('')
   } finally {
     await context.close()
-    await resetSignInRateLimit()
+    await resetRateLimits()
   }
 })

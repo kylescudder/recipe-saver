@@ -1,4 +1,5 @@
-import { test, expect, request as playwrightRequest } from '@playwright/test'
+import { request as playwrightRequest } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { testDatabase } from './database'
 
 // The recipe procedures on the production server, called directly: the UI

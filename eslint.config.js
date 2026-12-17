@@ -69,6 +69,24 @@ export default tseslint.config(
     }
   },
   {
+    files: ['e2e/**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@playwright/test',
+              importNames: ['test', 'expect'],
+              message:
+                'Import test and expect from ./fixtures so every test starts with fresh rate limits.'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
     // Registry components intentionally co-export form hooks and style variants.
     files: ['src/components/auth/**/*.tsx', 'src/components/ui/**/*.tsx'],
     rules: { 'react-refresh/only-export-components': 'off' }

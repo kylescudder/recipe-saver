@@ -1,4 +1,5 @@
-import { test, expect, type BrowserContext } from '@playwright/test'
+import { type BrowserContext } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { credentials, signInFresh } from './auth'
 import { testDatabase } from './database'
 import { capture } from './evidence'

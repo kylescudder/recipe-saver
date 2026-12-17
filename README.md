@@ -81,8 +81,10 @@ Login is excluded from screenshots and traces; the saved browser session is
 private and ignored. Network-failure tests deliberately interrupt individual RPC
 requests; successful saves and reloads use the real API and PostgreSQL. The
 server-failure test adds a temporary PostgreSQL trigger instead, so the real
-handler fails. Tests that sign in on purpose reset Better Auth's rate-limit
-rows in the throwaway database first; a separate test checks the limit itself.
+handler fails. Every browser shares one IP, so each test starts with fresh
+Better Auth rate-limit rows in the throwaway database (`e2e/fixtures.ts`; specs
+import `test` from there, enforced by lint); a separate test checks the limit
+itself within one test.
 Email codes, magic links, passkeys and real Brevo delivery are not exercised in
 the browser.
 

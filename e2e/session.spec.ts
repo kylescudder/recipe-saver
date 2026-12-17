@@ -1,8 +1,9 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test'
+import { type BrowserContext, type Page } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { randomUUID } from 'node:crypto'
 import {
   credentials,
-  resetSignInRateLimit,
+  resetRateLimits,
   sessionCookie,
   signInFresh,
   submitSignIn
@@ -213,7 +214,7 @@ test('sign-in returns to the page that was asked for, and only on this site', as
   } finally {
     await context.close()
   }
-  await resetSignInRateLimit()
+  await resetRateLimits()
   const offsite = await browser.newContext({
     storageState: { cookies: [], origins: [] }
   })

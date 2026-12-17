@@ -17,9 +17,10 @@ export function credentials(prefix: 'MEMBER' | 'REVOCABLE') {
 }
 
 // Every browser shares one IP, and Better Auth allows 5 password sign-ins per
-// minute per IP. Tests that sign in on purpose reset the disposable database's
-// rate-limit counters first; sign-in.spec.ts checks that the limit still works.
-export async function resetSignInRateLimit() {
+// minute per IP. Each test starts with fresh counters (fixtures.ts), and tests
+// that sign in more than once reset them again; sign-in.spec.ts checks that
+// the limit still works.
+export async function resetRateLimits() {
   const sql = testDatabase()
   try {
     await sql`DELETE FROM auth_rate_limit`
@@ -62,7 +63,7 @@ export async function signInFresh(
   user: { email: string; password: string },
   path = '/'
 ): Promise<BrowserContext> {
-  await resetSignInRateLimit()
+  await resetRateLimits()
   const context = await browser.newContext({
     storageState: { cookies: [], origins: [] }
   })

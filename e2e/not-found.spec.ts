@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 // An unknown address answers 404 with the recipe book's own page, and its link
 // leads back to the recipe index.
