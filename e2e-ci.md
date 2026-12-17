@@ -4,6 +4,8 @@ Every pull request runs the permanent browser suite in the independent `E2E test
 job in `.github/workflows/ci.yml`. It has no dependency on lint, typechecking or
 unit-test jobs. Failures fail the check; reports and logs are retained for seven
 days on success and failure. Authentication storage state is excluded from uploads.
+The run also fails when any test is skipped, flaky or missing
+(`e2e/verify-results.ts`) or a `test.only` is committed (`forbidOnly`).
 
 Run locally with Bun 1.4.4:
 

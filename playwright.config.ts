@@ -9,11 +9,16 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
   workers: 1,
+  // A committed test.only must fail CI rather than silently skip the suite.
+  forbidOnly: !!process.env.CI,
+  retries: 0,
   timeout: 45000,
   expect: { timeout: 10000 },
   outputDir: 'state/design-overhaul/test-results',
   reporter: [
     ['list'],
+    // e2e/verify-results.ts reads this to fail incomplete runs.
+    ['json', { outputFile: 'state/design-overhaul/results.json' }],
     [
       'html',
       { outputFolder: 'state/design-overhaul/playwright-report', open: 'never' }
@@ -33,7 +38,8 @@ export default defineConfig({
     storageState: 'state/design-overhaul/auth.json',
     viewport: { width: 1280, height: 800 },
     colorScheme: 'light',
-    screenshot: 'only-on-failure',
+    // E2E_EVIDENCE=1 keeps an end-of-test screenshot of every test for PRs.
+    screenshot: process.env.E2E_EVIDENCE ? 'on' : 'only-on-failure',
     // Authenticated network traces can contain session credentials.
     trace: 'off'
   }
