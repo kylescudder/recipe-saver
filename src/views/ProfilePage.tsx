@@ -32,19 +32,38 @@ function BetterAuthProfile() {
   // Better Auth UI's session query, not the client's nanostore: sign-in awaits
   // this query before navigating here, while the nanostore can still hold the
   // signed-out value after a "Sign in again" round trip and bounce to sign-in.
-  const { data: session, isPending } = useSession(authClient)
+  const {
+    data: session,
+    isPending,
+    isFetching,
+    refetch
+  } = useSession(authClient)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
+  // Straight after sign-in the query can still hold the signed-out value from
+  // the sign-in page. Confirm with the server before leaving, or a user who
+  // has just signed in is sent back to sign-in.
+  const signedOut = !session && !isPending && !isFetching
   useEffect(() => {
     if (session) clearPendingSignIn()
-    else if (!isPending)
+  }, [session])
+  useEffect(() => {
+    if (!signedOut) return
+    let current = true
+    void authClient.getSession().then(({ data }) => {
+      if (!current) return
+      if (data) return void refetch()
       void navigate({
         href: '/auth/sign-in?redirectTo=%2Fprofile',
         replace: true
       })
-  }, [isPending, navigate, session])
+    })
+    return () => {
+      current = false
+    }
+  }, [navigate, refetch, signedOut])
   if (!session) return <OpeningBook />
   async function signOut() {
     setSigningOut(true)
