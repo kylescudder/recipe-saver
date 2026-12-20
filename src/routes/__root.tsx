@@ -1,23 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { ClerkProvider, useAuth } from '@clerk/tanstack-react-start'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  HeadContent,
-  Outlet,
-  Scripts,
-  createRootRoute
-} from '@tanstack/react-router'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import type { AppRouter } from '@/server/router'
-import { TRPCProvider } from '@/lib/trpc'
-import Topbar from '@/components/shared/Topbar'
-import RecipeBook from '@/components/RecipeBook'
-import { OpeningBook } from '@/components/auth'
-import { ThemeProvider } from '@/components/theme-provider'
-import { Toaster } from '@/components/ui/sonner'
+import { createRootRoute } from '@tanstack/react-router'
 import '@/styles/globals.css'
 import '@fontsource-variable/lora'
 import '@fontsource-variable/dm-sans'
+import { RootComponent, RootDocument } from '../views/RootLayout'
 
 export const Route = createRootRoute({
   head: () => ({
@@ -53,79 +38,3 @@ export const Route = createRootRoute({
     </div>
   )
 })
-
-function RootComponent() {
-  useEffect(() => {
-    // The app ships no service worker; remove any stale registration so cached
-    // pages cannot mask a release.
-    if ('serviceWorker' in navigator)
-      navigator.serviceWorker
-        .getRegistrations()
-        .then((registrations) =>
-          registrations.forEach((registration) => registration.unregister())
-        )
-  }, [])
-  return (
-    <ClerkProvider
-      signInUrl='/sign-in'
-      signUpUrl='/sign-up'
-      afterSignOutUrl='/sign-in'
-    >
-      <App />
-    </ClerkProvider>
-  )
-}
-
-function App() {
-  const { isLoaded, userId } = useAuth()
-  if (!isLoaded) return <OpeningBook />
-  // A fresh provider per identity isolates cached household data without
-  // cancelling the new identity's active queries during its first render.
-  return <SessionApp key={userId ?? 'signed-out'} />
-}
-
-function SessionApp() {
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
-  )
-  const [trpcClient] = useState(() =>
-    createTRPCClient<AppRouter>({
-      links: [httpBatchLink({ url: '/api/trpc' })]
-    })
-  )
-  return (
-    <QueryClientProvider client={queryClient}>
-      <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
-        <ThemeProvider attribute='class' defaultTheme='system' enableSystem>
-          <a className='skip-link' href='#main-content'>
-            Skip to content
-          </a>
-          <Topbar />
-          <main className='site-main' id='main-content'>
-            <RecipeBook>
-              <Outlet />
-            </RecipeBook>
-          </main>
-          <footer className='site-footer'>
-            A home for the recipes you come back to.
-          </footer>
-          <Toaster />
-        </ThemeProvider>
-      </TRPCProvider>
-    </QueryClientProvider>
-  )
-}
-
-function RootDocument({ children }: { children: ReactNode }) {
-  return (
-    <html lang='en' suppressHydrationWarning>
-      <head>
-        <HeadContent />
-      </head>
-      <body>
-        {children}
-        <Scripts />
-      </body>
-    </html>
-  )
-}

@@ -48,13 +48,33 @@ export function readDatabaseEnv(runtimeEnv: RuntimeEnv = process.env) {
   return createEnv({ server: databaseSchema, runtimeEnv, ...validation })
 }
 
+// Only the settings below are read; anything else in the environment is ignored.
 export function readEnv(runtimeEnv: RuntimeEnv = process.env) {
-  return createEnv({
+  const env = createEnv({
     server: {
       ...databaseSchema,
       APP_ORIGIN: origin,
-      CLERK_PUBLISHABLE_KEY: z.string().min(1),
-      CLERK_SECRET_KEY: z.string().min(1),
+      BETTER_AUTH_URL: origin,
+      BETTER_AUTH_SECRET: z.string().min(32),
+      BREVO_API_KEY: z.string().min(1),
+      AUTH_EMAIL_FROM: z.email(),
+      AUTH_EMAIL_DAILY_LIMIT: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(300)
+        .default(40),
+      // Invite-only household: comma-separated emails that may sign in.
+      AUTH_ALLOWED_EMAILS: z
+        .string()
+        .default('')
+        .transform((value) =>
+          value
+            .split(',')
+            .map((entry) => entry.trim().toLowerCase())
+            .filter(Boolean)
+        )
+        .pipe(z.array(z.email()).min(1)),
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
       NODE_ENV: z
         .enum(['development', 'test', 'production'])
@@ -64,4 +84,12 @@ export function readEnv(runtimeEnv: RuntimeEnv = process.env) {
     runtimeEnv,
     ...validation
   })
+  if (
+    // Cookies, passkeys and emailed links are bound to the public origin.
+    env.BETTER_AUTH_URL !== env.APP_ORIGIN ||
+    (env.NODE_ENV === 'production' &&
+      !env.BETTER_AUTH_URL.startsWith('https://'))
+  )
+    throw new Error('Invalid environment variables: BETTER_AUTH_URL')
+  return env
 }

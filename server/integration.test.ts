@@ -15,6 +15,7 @@ if (!process.env.TEST_DATABASE_URL)
   )
 const admin = postgres(process.env.TEST_DATABASE_URL, {
   max: 1,
+  connect_timeout: 2,
   onnotice: () => {}
 })
 const name = 'recipe_ci_' + randomUUID().replaceAll('-', '').slice(0, 10)
@@ -32,8 +33,8 @@ function databaseUrl(user: string, db = name) {
   url.pathname = '/' + db
   return url.toString()
 }
-function client(user: string, db = name) {
-  const sql = database(databaseUrl(user, db))
+function client(user: string, db = name, max = 4) {
+  const sql = database(databaseUrl(user, db), max)
   clients.push(sql)
   return sql
 }
@@ -65,7 +66,7 @@ beforeAll(async () => {
     await admin.unsafe(`REVOKE ALL ON DATABASE "${db}" FROM PUBLIC`)
   }
   await admin.unsafe(`GRANT CONNECT ON DATABASE "${name}" TO "${runtimeName}"`)
-  owner = client(ownerName)
+  owner = client(ownerName, name, 1)
   await owner.unsafe(`REVOKE ALL ON SCHEMA public FROM PUBLIC;
     GRANT USAGE ON SCHEMA public TO "${runtimeName}";
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${runtimeName}";`)
@@ -82,6 +83,48 @@ afterAll(async () => {
     if (created.includes(role)) await admin.unsafe(`DROP ROLE "${role}"`)
   await admin.end({ timeout: 1 })
 })
+test('runtime connections use bounded timeouts and reconnect after idle retirement', async () => {
+  const sql = client(runtimeName)
+  expect(sql.options).toMatchObject({
+    max: 4,
+    idle_timeout: 20,
+    connect_timeout: 2
+  })
+  const [first] = await sql`SELECT pg_backend_pid() AS pid`
+  expect((await sql`SELECT pg_backend_pid() AS pid`)[0].pid).toBe(first.pid)
+  await Bun.sleep(21_000)
+  const [next] = await sql`SELECT pg_backend_pid() AS pid`
+  expect(next.pid).not.toBe(first.pid)
+}, 25_000)
+test('a connection refused by the role connection limit fails within seconds', async () => {
+  // postgres.js v4 retries 53300 until connect_timeout; the app client must not hang.
+  const limited = name + '_limited'
+  await admin.unsafe(
+    `CREATE ROLE "${limited}" LOGIN NOSUPERUSER NOINHERIT CONNECTION LIMIT 1`
+  )
+  const holder = database(databaseUrl(limited), 1)
+  const refused = database(databaseUrl(limited), 1)
+  try {
+    await admin.unsafe(`GRANT CONNECT ON DATABASE "${name}" TO "${limited}"`)
+    const held = await holder.reserve()
+    try {
+      await held`SELECT 1`
+      const started = performance.now()
+      const error = await refused`SELECT 1`.then(
+        () => undefined,
+        (reason: unknown) => reason
+      )
+      expect(error).toMatchObject({ code: '53300' })
+      expect(performance.now() - started).toBeLessThan(5000)
+    } finally {
+      held.release()
+    }
+  } finally {
+    await Promise.all([holder, refused].map((sql) => sql.end({ timeout: 1 })))
+    await admin.unsafe(`REVOKE CONNECT ON DATABASE "${name}" FROM "${limited}"`)
+    await admin.unsafe(`DROP ROLE "${limited}"`)
+  }
+}, 10_000)
 test('all recipe procedures reject unauthenticated access', async () => {
   const anonymous = caller(null)
   for (const operation of [
@@ -93,14 +136,14 @@ test('all recipe procedures reject unauthenticated access', async () => {
   }
 })
 test('any signed-in user reaches the shared collection immediately', async () => {
-  expect(await caller('clerk-new').recipes.list()).toHaveLength(0)
+  expect(await caller('user-new').recipes.list()).toHaveLength(0)
 })
 test('shared household create/update/list/archive, stable IDs and source validation', async () => {
-  const cook = caller('clerk-cook')
+  const cook = caller('user-cook')
   const saved = await cook.recipes.save(recipe)
   expect(saved._id).toBeTruthy()
   expect(
-    (await caller('clerk-second').recipes.list()).some(
+    (await caller('user-second').recipes.list()).some(
       (row) => row._id === saved._id
     )
   ).toBe(true)
@@ -133,12 +176,30 @@ test('shared household create/update/list/archive, stable IDs and source validat
   ).rejects.toMatchObject({ code: 'NOT_FOUND' })
 })
 test('owner migrations are repeatable; runtime cannot perform DDL, see the journal or enter another database', async () => {
+  expect(owner.options.max).toBe(1)
+  const backends = await Promise.all(
+    Array.from(
+      { length: 4 },
+      () => owner`SELECT pg_backend_pid() AS pid, pg_sleep(0.05)`
+    )
+  )
+  expect(new Set(backends.map(([row]) => row.pid)).size).toBe(1)
+  const command = Bun.spawn([process.execPath, 'server/migrate.ts'], {
+    env: { DATABASE_URL: databaseUrl(ownerName) },
+    stdout: 'pipe',
+    stderr: 'pipe'
+  })
+  expect(await command.exited).toBe(0)
+  expect(await new Response(command.stdout).text()).toContain(
+    'Recipe Saver schema is ready'
+  )
+  expect(await new Response(command.stderr).text()).toBe('')
   await migrate(owner)
   expect(
     (
       await owner`SELECT count(*)::int AS applied FROM drizzle.__drizzle_migrations`
     )[0].applied
-  ).toBe(1)
+  ).toBe(3)
   await denied(runtime`SELECT hash FROM drizzle.__drizzle_migrations`)
   expect(
     (await runtime`SELECT count(*)::int AS rows FROM recipes`)[0].rows
@@ -153,20 +214,18 @@ test('owner migrations are repeatable; runtime cannot perform DDL, see the journ
 })
 test('HTTP routing, error redaction, bearer auth boundary, cache headers, assets and health', async () => {
   const origin = 'https://recipes.example'
-  // Pages come from the real Start build; tRPC gets a test identity instead of Clerk.
+  // Pages come from the real Start build; tRPC gets a test identity instead of a session.
   if (!existsSync('dist/server/server.js'))
     throw new Error('Run bun run build before this test')
   process.env.APP_ORIGIN = origin
   process.env.DATABASE_URL = databaseUrl(runtimeName)
-  process.env.CLERK_PUBLISHABLE_KEY = 'pk_live_Y2xlcmsuZXhhbXBsZS5jb20k'
-  process.env.CLERK_SECRET_KEY = 'sk_live_test'
   const { default: start } = (await import(
     '../dist/server/server.js' as string
   )) as { default: { fetch: (request: Request) => Promise<Response> } }
   const pages = (request: Request) => start.fetch(request)
   const trpc = createTrpcHandler(orm(runtime), async (req) =>
     req.headers.get('authorization') === 'Bearer test-session'
-      ? 'clerk-cook'
+      ? 'user-cook'
       : null
   )
   const app = createApp({
@@ -220,7 +279,7 @@ test('HTTP routing, error redaction, bearer auth boundary, cache headers, assets
           }
         } as unknown as Database
       ),
-      async () => 'clerk-cook'
+      async () => 'user-cook'
     )
   })
   const failed = await failing(new Request(origin + '/api/trpc/recipes.list'))
