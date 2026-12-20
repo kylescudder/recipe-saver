@@ -83,7 +83,7 @@
   },
   "type": "module",
   "overrides": {
-    "postcss": "8.5.31"
+    "postcss": "8.5.35"
   },
   "lint-staged": {
     "*": "prettier --check --ignore-unknown"
