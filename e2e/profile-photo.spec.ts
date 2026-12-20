@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 import sharp from 'sharp'
 
 // The profile photo is decoded and re-encoded on the server with sharp, then
