@@ -1,8 +1,4 @@
-import { createFileRoute, Navigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
+import { SignIn } from '../views/LegacySignInPage'
 
 export const Route = createFileRoute('/sign-in/$')({ component: SignIn })
-
-// Older links and bookmarks; sign-in lives under /auth.
-function SignIn() {
-  return <Navigate to='/auth/$path' params={{ path: 'sign-in' }} replace />
-}
